@@ -231,7 +231,9 @@ export default function UsersPage() {
     setIsUpdating(true);
     setEditApiError("");
 
-    const payload: Record<string, string> = {
+    // assigned_branch is nullable server-side (UserUpdate.assigned_branch is
+    // Optional[str]) — sending null is how a staff member's branch is cleared.
+    const payload: Record<string, string | null> = {
       fullname: editFormData.fullname.trim(),
       phone: editFormData.phone.trim(),
       email: editFormData.email.trim(),

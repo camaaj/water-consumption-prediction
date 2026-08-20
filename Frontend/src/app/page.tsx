@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Eye, EyeOff } from "lucide-react";
@@ -139,6 +140,13 @@ export default function LoginPage() {
             </form>
           </CardContent>
         </Card>
+
+        <p className="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">
+          Just want to try the model?{" "}
+          <Link href="/predict" className="font-medium text-primary hover:underline">
+            Open the public prediction form
+          </Link>
+        </p>
       </div>
     </div>
   );

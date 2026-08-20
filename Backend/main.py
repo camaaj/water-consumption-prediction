@@ -9,7 +9,6 @@ from fastapi import (
 
 import pandas as pd
 from sqlalchemy.orm import Session
-import urllib.request
 import json
 import io
 import csv
@@ -18,10 +17,13 @@ from datetime import datetime
 from fastapi.responses import Response, StreamingResponse
 
 from config import (
+    ADMIN_EMAIL,
+    ADMIN_FULLNAME,
+    ADMIN_PASSWORD,
+    ADMIN_PHONE,
+    ADMIN_USERNAME,
+    APP_ENV,
     CORS_ORIGINS,
-    ML_PREDICT_ALL_PATH,
-    ML_REQUEST_TIMEOUT,
-    ML_SERVICE_URL,
 )
 
 BRANCH_ZONES = {
@@ -42,6 +44,7 @@ from database import (
 from models import Customer, PredictionHistory, User
 import schemas
 import crud
+import ml_engine
 from fastapi.middleware.cors import CORSMiddleware
 
 Base.metadata.create_all(
@@ -111,22 +114,55 @@ def _ensure_enhanced_schema_and_backfill():
 
 _ensure_enhanced_schema_and_backfill()
 
-# Seed default admin user if not existing
+# ---------------------------------------------------------------------------
+# Seed the first admin account.
+#
+# Credentials come from ADMIN_EMAIL / ADMIN_PASSWORD and the password is always
+# stored as a bcrypt hash. The old hardcoded admin@adt.org / password123 pair
+# is only used as a local development convenience — this repository is public,
+# so seeding it on a deployed instance would hand anyone admin access.
+# ---------------------------------------------------------------------------
 try:
-    with Session(engine) as seed_db:
-        if not seed_db.query(User).filter(User.email == "admin@adt.org").first():
-            admin_user = User(
-                username="admin",
-                fullname="System Admin",
-                email="admin@adt.org",
-                phone="0000000000",
-                password="password123",
-                role="admin"
-            )
-            seed_db.add(admin_user)
-            seed_db.commit()
+    from passwordhelper import hash_password
+
+    _is_production = (APP_ENV or "development").strip().lower() in ("production", "prod")
+
+    if ADMIN_EMAIL and ADMIN_PASSWORD:
+        _seed_email = ADMIN_EMAIL
+        _seed_password = ADMIN_PASSWORD
+        _seed_username = ADMIN_USERNAME or "admin"
+        _seed_fullname = ADMIN_FULLNAME or "Administrator"
+        _seed_phone = ADMIN_PHONE or "0000000000"
+    elif _is_production:
+        _seed_email = None
+        print(
+            "[startup] No admin seeded: set ADMIN_EMAIL and ADMIN_PASSWORD, "
+            "then run `python seed_admin.py` to create the first account."
+        )
+    else:
+        _seed_email = "admin@adt.org"
+        _seed_password = "password123"
+        _seed_username = "admin"
+        _seed_fullname = "System Admin"
+        _seed_phone = "0000000000"
+        print("[startup] Seeding the development admin (admin@adt.org).")
+
+    if _seed_email:
+        with Session(engine) as seed_db:
+            if not seed_db.query(User).filter(User.email == _seed_email).first():
+                seed_db.add(User(
+                    username=_seed_username,
+                    fullname=_seed_fullname,
+                    email=_seed_email,
+                    phone=_seed_phone,
+                    password=hash_password(_seed_password),
+                    role="admin"
+                ))
+                seed_db.commit()
+                print(f"[startup] Admin account created for {_seed_email}.")
 except Exception as e:
     print(f"Seed error: {e}")
+
 
 app = FastAPI()
 
@@ -701,18 +737,10 @@ async def generate_prediction(
     }
 
     try:
-        ml_url = f"{ML_SERVICE_URL.rstrip('/')}{ML_PREDICT_ALL_PATH}"
-        req = urllib.request.Request(
-            ml_url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"}
-        )
-        with urllib.request.urlopen(req, timeout=ML_REQUEST_TIMEOUT) as response:
-            ml_response = json.loads(response.read().decode("utf-8"))
+        predictions = ml_engine.predict_all(payload)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"ML server error: {e}")
+        raise HTTPException(status_code=500, detail=f"Prediction failed: {e}")
 
-    predictions = ml_response.get("predictions", {})
     final_prediction = predictions.get("final_model", 0.0)
 
     if final_prediction >= 15:
@@ -1383,3 +1411,100 @@ def get_staff_dashboard_stats(
         "pending_predictions": pending_predictions,
         "assigned_branch": branch
     }
+
+
+# ===========================================================================
+# PUBLIC (UNAUTHENTICATED) ENDPOINTS
+#
+# These power the public prediction form. They never touch the database, so a
+# visitor can try the model without an account and without creating records.
+# ===========================================================================
+import time
+from fastapi import Request
+
+# Heavy estimators stay out of the public path so a burst of form submissions
+# cannot page the 32 MB random forest into a small free-tier container.
+PUBLIC_MODELS = [
+    "linear_regression",
+    "decision_tree",
+    "gradient_boosting",
+    "xgboost",
+    "tuned_xgboost",
+    "tuned_random_forest",
+    "final_model",
+]
+
+_PUBLIC_RATE_LIMIT = 20        # requests ...
+_PUBLIC_RATE_WINDOW = 60.0     # ... per this many seconds, per IP
+_public_hits: dict[str, list[float]] = {}
+
+
+def _enforce_public_rate_limit(request: Request) -> None:
+    client = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    hits = [t for t in _public_hits.get(client, []) if now - t < _PUBLIC_RATE_WINDOW]
+
+    if len(hits) >= _PUBLIC_RATE_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many predictions from this address. Please wait a minute."
+        )
+
+    hits.append(now)
+    _public_hits[client] = hits
+
+    # Drop idle clients so the dict cannot grow without bound.
+    if len(_public_hits) > 1000:
+        for key in [k for k, v in _public_hits.items() if not v or now - v[-1] > _PUBLIC_RATE_WINDOW]:
+            _public_hits.pop(key, None)
+
+
+@app.get("/health")
+def health_check():
+    """Cheap liveness probe — also used to keep the free-tier dyno awake."""
+    return {"status": "ok", "service": "water-consumption-prediction"}
+
+
+@app.get("/public/meta")
+def public_prediction_meta():
+    """Everything the public form needs to render: options and model details."""
+    return {
+        "branches": sorted(BRANCH_ZONES.keys()),
+        "branch_zones": BRANCH_ZONES,
+        "zones": ml_engine.ZONES,
+        "target": ml_engine.TARGET_COLUMN,
+        "final_model": ml_engine.FINAL_MODEL_NAME,
+        "models": PUBLIC_MODELS,
+        "metrics": ml_engine.FINAL_METRICS,
+    }
+
+
+@app.post("/public/predict", response_model=schemas.PublicPredictionResponse)
+def public_predict(data: schemas.PublicPredictionRequest, request: Request):
+    """Predict November consumption from raw inputs — no login, no DB write."""
+    _enforce_public_rate_limit(request)
+
+    payload = {
+        "September": data.september,
+        "October": data.october,
+        "Branch": data.branch,
+        "Zone": data.zone,
+    }
+
+    try:
+        predictions = ml_engine.predict_all(payload, names=PUBLIC_MODELS)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Prediction failed: {e}")
+
+    final_prediction = predictions.get("final_model", 0.0)
+
+    return schemas.PublicPredictionResponse(
+        september=data.september,
+        october=data.october,
+        branch=data.branch,
+        zone=data.zone,
+        predicted_november=final_prediction,
+        status=ml_engine.classify(final_prediction),
+        model_used=ml_engine.FINAL_MODEL_NAME,
+        model_predictions=predictions,
+    )

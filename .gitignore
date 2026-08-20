@@ -41,3 +41,8 @@ Backend/.env.example
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Templates hold placeholder values only — safe, and useful, to commit.
+!.env.example
+!Frontend/.env.example
+!Backend/.env.example

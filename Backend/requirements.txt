@@ -1,23 +1,35 @@
-fastapi
-pydantic>=2.6.2
-sqlalchemy
-psycopg2-binary
-python-multipart
-python-jose[cryptography]
-cryptography
-PyJWT
-python-dotenv
-flask
-flask-cors
-pandas
-numpy
-matplotlib
-seaborn
-scikit-learn
-joblib
-xgboost
-reportlab
-openpyxl
-uvicorn
-passlib[bcrypt]
-bcrypt
+# Production dependencies for the FastAPI backend.
+#
+# The ML stack is pinned deliberately: the committed .joblib artifacts were
+# trained with scikit-learn 1.6.1. Installing a newer scikit-learn unpickles
+# them with an InconsistentVersionWarning and may return different numbers than
+# the ones reported in the thesis, so these three lines must not drift.
+scikit-learn==1.6.1
+numpy==2.2.6
+joblib==1.4.2
+xgboost==3.4.1
+pandas==2.2.3
+scipy==1.18.0
+
+# Web framework
+fastapi==0.141.1
+uvicorn[standard]==0.52.4
+pydantic==2.13.4
+python-multipart==0.0.32
+python-dotenv==1.2.3
+
+# Database
+SQLAlchemy==2.0.52
+psycopg2-binary==2.9.12
+
+# Auth
+bcrypt==5.0.0
+
+# Report export (/reports/export/pdf and /reports/export/excel)
+reportlab==5.0.1
+openpyxl==3.1.5
+
+# Standalone Flask ML service (final_project/server.py) — local development only;
+# production serves predictions in-process via ml_engine.py.
+flask==3.1.3
+flask-cors==6.0.5

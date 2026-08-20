@@ -1,0 +1,46 @@
+# Render blueprint for the FastAPI backend.
+#
+# The ML models are served in-process by Backend/ml_engine.py, so this is the
+# only backend service needed — the standalone Flask app is development-only.
+#
+# Values marked `sync: false` are secrets: set them in the Render dashboard,
+# never in this file (it is committed to a public repository).
+services:
+  - type: web
+    name: water-prediction-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    rootDir: Backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      # Must match the version the .joblib artifacts were verified against.
+      - key: PYTHON_VERSION
+        value: 3.12.10
+
+      # Switches off the development admin fallback in main.py.
+      - key: APP_ENV
+        value: production
+
+      # Neon connection string, e.g.
+      #   postgresql://user:pass@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+
+      # Comma-separated list of allowed browser origins, e.g.
+      #   https://water-prediction.vercel.app
+      - key: CORS_ORIGINS
+        sync: false
+
+      - key: FRONTEND_URL
+        sync: false
+
+      # First admin account. Choose a strong password — it is stored bcrypt-hashed.
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_FULLNAME
+        value: Administrator

@@ -266,3 +266,43 @@ class PredictionHistoryResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
     
+
+class PublicPredictionRequest(BaseModel):
+    """Input for the unauthenticated prediction form."""
+
+    september: float
+    october: float
+    branch: str
+    zone: str
+
+    @field_validator("september", "october")
+    @classmethod
+    def validate_consumption(cls, v: float) -> float:
+        if v is None or (isinstance(v, float) and math.isnan(v)):
+            raise ValueError("Consumption readings are required.")
+        if v < 0:
+            raise ValueError("Consumption cannot be negative.")
+        if v > 100000:
+            raise ValueError("Consumption value is unrealistically large.")
+        return float(v)
+
+    @field_validator("branch", "zone")
+    @classmethod
+    def validate_category(cls, v: str) -> str:
+        value = (v or "").strip()
+        if not value:
+            raise ValueError("Branch and Zone are both required.")
+        return value
+
+
+class PublicPredictionResponse(BaseModel):
+    september: float
+    october: float
+    branch: str
+    zone: str
+    predicted_november: float
+    status: str
+    model_used: str
+    model_predictions: dict[str, float]
+
+    model_config = ConfigDict(protected_namespaces=())

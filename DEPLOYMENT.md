@@ -1,238 +1,178 @@
 # Deployment Guide
 
-Deploying **Water Consumption Prediction Using Machine Learning** to free hosting.
-Roughly 60–90 minutes of work; nothing here needs a credit card or a multi-day
-approval.
+Publishing **Water Consumption Prediction Using Machine Learning**. Free, no
+credit card, roughly 15 minutes.
 
 ---
 
-## Why not Vercel and Render
+## What is deployed
 
-The obvious choices don't work from the network this project is developed and
-demonstrated on. Measured directly:
+The public prediction form, as a **static site on Netlify**.
 
-| Domain | Result |
+The form evaluates the trained model **in the visitor's browser**. The selected
+model is Linear Regression, so the whole pipeline is arithmetic: engineer five
+numeric features, one-hot encode branch and zone, standard-scale, then take a
+dot product with 33 coefficients. Those parameters export to a 3.7 KB file
+(`Frontend/src/lib/model.ts`), which is small enough to ship to the client.
+
+That means no API server, no database, and nothing to keep awake.
+
+The staff dashboard (login, customers, reports, activity logs) still needs the
+FastAPI backend and Postgres, and runs locally — see *Running the full system
+locally* below.
+
+### Why not Vercel, Render or Hugging Face
+
+Each was set up and then ruled out for a concrete, measured reason:
+
+| Option | Why not |
 |---|---|
-| `swr.vercel.app` (a live Vercel site) | TCP connection fails |
-| `docs.onrender.com` (a live Render service) | TCP connection fails |
-| `ui.shadcn.com` (on Vercel, custom domain) | HTTP 200 |
+| Vercel | `*.vercel.app` is unreachable from the deployment network. A live site (`swr.vercel.app`) fails to connect while `ui.shadcn.com` — also Vercel, custom domain — returns 200, so the domain is filtered, not the provider. |
+| Render | Same: `docs.onrender.com`, a live Render service, fails to connect. Deployed services would be unreachable. |
+| Hugging Face Spaces | Docker Spaces require a paid PRO plan. Only static Spaces are free. |
 
-DNS resolves correctly in every case — only the connection to the serving IPs
-fails. So `*.vercel.app` and `*.onrender.com` are filtered at the network level,
-while the same providers' infrastructure is reachable under other domains.
-Deploying there would produce a site that cannot be opened locally.
+Netlify (`*.netlify.app`) was verified reachable against a live deployment
+before being chosen.
 
-The hosts below were each verified reachable against a real live deployment.
-
----
-
-## What goes where
-
-| Piece | Host | Free tier | URL |
-|---|---|---|---|
-| Next.js frontend | **Netlify** | Free, no sleep | `https://<name>.netlify.app` |
-| FastAPI + ML models | **Hugging Face Spaces** | Free, sleeps after 48h idle | `https://<user>-<space>.hf.space` |
-| PostgreSQL | **Neon** | Free, 0.5 GB, no expiry | connection string only |
-
-Neon is unaffected by the filtering above — the backend reaches it
-server-to-server, never from a local browser.
-
-### One architectural change
-
-Locally the system ran as **two** Python processes: FastAPI on `:8000` and a
-separate Flask ML service on `:4050` that FastAPI called over HTTP.
-
-In production the models load **in-process** via `Backend/ml_engine.py`, so only
-one service is deployed. On free hosting two sleeping services would mean
-FastAPI waking, calling a second sleeping service, and hitting its 10-second
-timeout before that one finished booting.
-
-`Backend/final_project/server.py` is unchanged and still runs standalone for
-local experiments.
+`render.yaml` is kept in the repository in case the filtering is ever lifted and
+the backend is hosted there.
 
 ---
 
-## Step 1 — Database (Neon)
+## Deploy the form
 
-1. <https://console.neon.tech> → sign in with GitHub → **New Project**
-2. Name `water-prediction`, region **AWS eu-central-1 (Frankfurt)**
-3. Copy the **connection string** (psycopg2/SQLAlchemy variant):
+1. <https://app.netlify.com> → **Sign up** → **GitHub**
+2. **Add new site** → **Import an existing project** → **GitHub**
+3. Authorise Netlify, then pick `water-consumption-prediction`
+4. `netlify.toml` supplies the build settings; confirm they read:
 
-   ```
-   postgresql://neondb_owner:npg_xxxx@ep-xxxx.eu-central-1.aws.neon.tech/neondb?sslmode=require
-   ```
-
-Treat it as a password. Tables create themselves on first boot —
-`Base.metadata.create_all()` runs at startup, so there is no migration step.
-
-> Neon rather than Render's Postgres: Render's free database is deleted after 30
-> days. Neon's free tier has no expiry.
-
----
-
-## Step 2 — Backend (Hugging Face Spaces)
-
-1. <https://huggingface.co/join> — create an account (email only)
-2. **New Space**:
-   - Name: `water-consumption-prediction-api`
-   - License: MIT
-   - SDK: **Docker** → **Blank**
-   - Hardware: **CPU basic (free)**
-   - Visibility: **Public**
-3. Upload the two files from `deploy/huggingface/` in this repo:
-   - `Dockerfile`
-   - `README.md`
-
-   Use **Files → Add file → Upload files** in the Space.
-
-4. **Settings → Variables and secrets** — add all six:
-
-   | Name | Kind | Value |
-   |---|---|---|
-   | `DATABASE_URL` | secret | Neon string from Step 1 |
-   | `ADMIN_EMAIL` | secret | your email |
-   | `ADMIN_PASSWORD` | secret | a strong password you choose |
-   | `APP_ENV` | variable | `production` |
-   | `CORS_ORIGINS` | variable | `http://localhost:3000` (fixed in Step 4) |
-   | `FRONTEND_URL` | variable | same placeholder |
-
-   **`APP_ENV=production` is load-bearing.** Without it the backend seeds a
-   development admin whose credentials are readable in this public repository.
-
-5. The Space builds automatically (5–10 minutes — scikit-learn, scipy and
-   xgboost are large wheels). Watch the **Logs** tab for:
-
-   ```
-   [startup] Admin account created for <your email>.
-   ```
-
-6. Verify:
-
-   ```
-   https://<user>-water-consumption-prediction-api.hf.space/health
-   https://<user>-water-consumption-prediction-api.hf.space/public/meta
-   ```
-
-   `/public/meta` should list 7 branches, 21 zones and
-   `"final_model":"Linear Regression"`. That one proves the models actually
-   loaded; `/health` alone does not.
-
-The Dockerfile clones this repository at build time rather than committing the
-models into the Space — Space repos need Git LFS above 10 MB and
-`random_forest.joblib` is 32 MB. To pick up later commits, use
-**Settings → Factory rebuild**.
-
----
-
-## Step 3 — Frontend (Netlify)
-
-1. <https://app.netlify.com> → sign in with GitHub
-2. **Add new site** → **Import an existing project** → GitHub → pick the repo
-3. `netlify.toml` in the repo root supplies the build settings — confirm:
-   - Base directory `Frontend`
-   - Build command `npm run build`
-   - Publish directory `.next`
-4. Before the first deploy, add the environment variable:
-
-   | Key | Value |
+   | Setting | Value |
    |---|---|
-   | `NEXT_PUBLIC_API_URL` | `https://<user>-water-consumption-prediction-api.hf.space` |
+   | Base directory | `Frontend` |
+   | Build command | `npm run build` |
+   | Publish directory | `out` |
 
-   > `NEXT_PUBLIC_*` values are inlined at **build** time. Changing this later
-   > requires a **redeploy**, not just a restart.
+   Base directory is the one that breaks builds if wrong — the app is in
+   `Frontend/`, not the repository root.
 
-5. **Deploy**. Then **Site configuration → Change site name** to pick your
-   subdomain, e.g. `water-consumption-prediction.netlify.app`.
+5. **Deploy**. First build takes 2–4 minutes.
+6. **Site configuration → Change site name** to claim your subdomain, e.g.
+   `water-consumption-prediction.netlify.app`.
 
----
+No environment variables are needed. The form has no backend to point at.
 
-## Step 4 — Connect the two (do not skip)
+### Verify
 
-Back in the Space → **Settings → Variables and secrets**:
+Open your site and submit **Hodan / Seebiyaano / 12.5 / 14.0**.
 
-| Name | Value |
-|---|---|
-| `CORS_ORIGINS` | `https://<your-site>.netlify.app` |
-| `FRONTEND_URL` | `https://<your-site>.netlify.app` |
+Expect **13.10 m³**, status *Normal usage*.
 
-No trailing slash. Comma-separate multiple origins. The Space restarts on save.
-
-Until this is done the browser blocks every API call with a CORS error, and the
-site looks broken while the API is actually fine.
-
----
-
-## Step 5 — Verify
-
-1. Open `https://<your-site>.netlify.app/predict`
-2. Branch **Hodan**, Zone **Seebiyaano**, September `12.5`, October `14.0`
-3. Expect **13.10 m³**, status *Normal usage*, and the seven-model comparison.
-
-   That number is the regression check — it is what the pinned scikit-learn
-   1.6.1 artifacts produce. A different value means a dependency drifted.
-
-4. Open `https://<your-site>.netlify.app/` and log in with `ADMIN_EMAIL` /
-   `ADMIN_PASSWORD`.
+That number is the regression check — it is what the trained scikit-learn 1.6.1
+artifacts produce. A different value means the exported parameters drifted from
+the model.
 
 ---
 
-## Free-tier behaviour
+## Retraining
 
-**Hugging Face Spaces sleep after 48 hours of inactivity** — far friendlier than
-Render's 15 minutes. A wake-up takes ~30 seconds. Opening the site the day
-before a demo is enough; for extra safety, schedule a free ping to `/health`
-every 10 minutes at <https://cron-job.org>. That endpoint exists for exactly
-this: it touches neither the database nor the models.
+If the model is retrained, the browser copy must be regenerated and re-verified:
 
-**Neon** suspends compute after ~5 minutes idle but resumes in under a second.
+```bash
+python scripts/export_model.py     # rewrites Frontend/src/lib/model.ts
+python scripts/verify_parity.py    # 507 cases, browser vs scikit-learn
+```
 
-**Netlify** does not sleep.
+`verify_parity.py` runs the site's own `predict.ts` under Node and compares it
+against `ml_engine` case by case, including the edge cases that break naive
+ports: a September reading of zero (the growth-rate divide), falling
+consumption, unknown categories, and the training column `"Zone_Seebiyaano "`
+whose trailing space must be trimmed when matching.
+
+It must print `all match — the browser implementation is exact` before you
+deploy. Commit the regenerated `model.ts` alongside the new artifacts.
+
+`export_model.py` refuses to run if the final model is no longer
+`LinearRegression`, because a tree-based final model cannot be exported this way
+— the browser implementation would have to change too.
+
+---
+
+## Running the full system locally
+
+For the dashboard, or to demonstrate all seven models side by side.
+
+**1. Database** — PostgreSQL running locally, or a free Neon database
+(<https://console.neon.tech>).
+
+**2. Configuration** — copy `.env.example` to `.env` in the project root and fill in:
+
+```
+DATABASE_URL=postgresql://postgres:yourpassword@localhost:5432/WBP_DB
+CORS_ORIGINS=http://localhost:3000
+APP_ENV=development
+```
+
+**3. Backend**
+
+```bash
+cd Backend
+python -m venv .venv && .venv/Scripts/activate     # Windows
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8000
+```
+
+Tables create themselves at startup. In development an admin is seeded as
+`admin@adt.org` / `password123`.
+
+**4. Frontend**
+
+```bash
+cd Frontend
+npm install
+npm run dev
+```
+
+Create `Frontend/.env.local` with `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000`
+so the dashboard can reach the API, then open <http://localhost:3000/login>.
+
+> The dependency pins in `Backend/requirements.txt` are deliberate:
+> `scikit-learn==1.6.1` is the version the `.joblib` artifacts were trained
+> with. A newer scikit-learn unpickles them with an
+> `InconsistentVersionWarning` and may return different numbers than the thesis
+> reports. Do not upgrade those pins.
 
 ---
 
 ## Troubleshooting
 
 **Netlify build fails: "no package.json found"**
-Base directory is not `Frontend`. `netlify.toml` sets it; if the UI overrides it,
-fix it under Site configuration → Build & deploy.
+Base directory is not `Frontend`.
 
-**Space build fails importing xgboost**
-The image needs `libgomp1` (the OpenMP runtime). It is already in the
-Dockerfile — don't remove it.
+**Netlify build fails: "Page ... is missing generateStaticParams"**
+Something added a dynamic route. Static export needs every route known at build
+time.
 
-**Site loads but every action fails; console shows CORS**
-`CORS_ORIGINS` does not exactly match the Netlify URL. It needs `https://`, no
-trailing slash, and must be the domain you actually opened.
+**Form shows the wrong number**
+Regenerate and re-verify (see *Retraining*). If `verify_parity.py` passes but
+the site is still wrong, the deployed build is stale — trigger a redeploy.
 
-**Login says "Invalid email" for the admin**
-With `APP_ENV=production`, no admin is created unless `ADMIN_EMAIL` *and*
-`ADMIN_PASSWORD` are both set. Set them, restart, and check the logs for
-`[startup] Admin account created for ...`.
-
-**Predictions differ from the thesis numbers**
-`Backend/requirements.txt` pins `scikit-learn==1.6.1` deliberately — the
-artifacts were trained with it. Unpinning raises `InconsistentVersionWarning`
-and can change outputs. Do not upgrade those pins.
-
-**Out of memory**
-Measured usage is ~193 MB serving the public form, ~225 MB with every model
-loaded. Free Spaces provide 16 GB, so this should never occur. If it somehow
-does, set `ML_EXCLUDE_MODELS=random_forest` — that is the 32 MB artifact, and it
-is not the selected final model.
+**Dashboard says "Cannot reach server"**
+Expected on the public site: only the prediction form is deployed. The dashboard
+needs the local backend.
 
 ---
 
 ## Security notes
 
-This repository is public, so anything committed is readable by anyone.
+The repository is public, so anything committed is readable by anyone.
 
-- The old startup seed created `admin@adt.org` / `password123` in **plain text**
-  on every boot — live admin access for anyone who read the repo. Credentials
-  now come from `ADMIN_EMAIL` / `ADMIN_PASSWORD` and are bcrypt-hashed; the old
-  pair survives only as a development fallback when `APP_ENV` is not
-  `production`. Do not remove that guard.
+- The startup seed previously created `admin@adt.org` / `password123` in **plain
+  text** on every boot — live admin access for anyone who read the repo. It is
+  now bcrypt-hashed and only seeded when `APP_ENV` is not `production`;
+  deployments must supply `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Do not remove that
+  guard.
 - Never commit a real `.env`. `.env.example` holds placeholders only.
-- If a Neon connection string ever reaches GitHub, rotate it in the Neon
-  dashboard — deleting the commit is not sufficient.
-- `/public/predict` is unauthenticated, rate-limited to 20 requests per minute
-  per IP, and performs no database writes.
+- If a database connection string ever reaches GitHub, rotate it — deleting the
+  commit is not enough.
+- The deployed form sends nothing anywhere: it holds no credentials, makes no
+  network calls, and writes to no database.

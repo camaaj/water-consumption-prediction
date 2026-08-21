@@ -57,7 +57,7 @@ export function Sidebar() {
       });
     }
     clearSession();
-    router.push("/");
+    router.push("/login");
   };
 
   return (

@@ -19,7 +19,7 @@ export function Navbar() {
       if (checkSessionExpired()) {
         clearSession();
         alert("Your session has expired. Please log in again.");
-        router.push("/");
+        router.push("/login");
       }
     };
 
@@ -72,7 +72,7 @@ export function Navbar() {
       });
     }
     clearSession();
-    router.push("/");
+    router.push("/login");
   };
 
   // Derive initials from name, fallback to "?"

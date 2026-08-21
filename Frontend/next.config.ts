@@ -1,6 +1,20 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Static export: the public prediction form runs the model in the browser, so
+  // the site needs no Node server and deploys as plain files. The dashboard
+  // pages still build — they are client components that talk to the backend
+  // when one is running locally.
+  output: "export",
+
+  // next/image's optimizer needs a server; the app uses plain <img> tags, but
+  // this keeps the export from failing if an <Image> is ever added.
+  images: { unoptimized: true },
+
+  // Emit directory-style URLs (/login/index.html) so static hosts resolve
+  // routes without custom rewrite rules.
+  trailingSlash: true,
+
   // Disable floating development indicator badge
   devIndicators: false,
 

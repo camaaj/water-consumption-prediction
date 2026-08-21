@@ -1,0 +1,16 @@
+# Netlify build settings for the Next.js frontend.
+#
+# `base` matters: the app lives in Frontend/, not the repository root, so the
+# build must run from there or Netlify reports "no package.json found".
+[build]
+  base = "Frontend"
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  # Next.js 16 requires Node >= 20.9; 22 is the current Netlify LTS.
+  NODE_VERSION = "22"
+
+# Netlify's Next.js runtime — handles routing and the App Router build output.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"

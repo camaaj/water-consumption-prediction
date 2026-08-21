@@ -44,7 +44,14 @@ export default function LoginPage() {
       saveSession(data.session_token, data.user); // ← matches what backend now returns
       router.push("/dashboard");
     } catch {
-      setError("Cannot reach server. Please try again.");
+      // On the deployed site no backend exists, so API_URL falls back to
+      // localhost and this always fails. "Cannot reach server" reads like an
+      // outage; say what is actually going on instead.
+      setError(
+        API_URL.includes("127.0.0.1") || API_URL.includes("localhost")
+          ? "The staff dashboard needs the backend running on this computer. Start it with `uvicorn main:app --port 8000` in the Backend folder — see DEPLOYMENT.md. The public prediction form works without it."
+          : "Cannot reach server. Please try again."
+      );
     } finally {
       setIsLoading(false);
     }
@@ -76,6 +83,20 @@ export default function LoginPage() {
           </CardHeader>
 
           <CardContent className="p-8 pt-4">
+            {/* The deployed build has no backend to point at, so API_URL falls
+                back to localhost. Say so up front rather than letting someone
+                type credentials into a form that cannot succeed. */}
+            {(API_URL.includes("127.0.0.1") || API_URL.includes("localhost")) && (
+              <div className="mb-5 px-4 py-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-sm">
+                The staff dashboard runs against a backend on your own computer and
+                is not part of the public site.{" "}
+                <Link href="/" className="font-medium underline">
+                  Open the prediction form
+                </Link>{" "}
+                instead.
+              </div>
+            )}
+
             <form onSubmit={handleLogin} className="space-y-5">
               {/* Error banner */}
               {error && (

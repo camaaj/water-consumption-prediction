@@ -73,6 +73,76 @@ the model.
 
 ---
 
+## Working on another computer
+
+The live site rebuilds itself from GitHub. Netlify watches the `main` branch, so
+**pushing is deploying** — there is no separate publish step and no need to
+touch the Netlify dashboard.
+
+### One-time setup on the new machine
+
+1. Install [Node.js LTS](https://nodejs.org) (20.9+) and
+   [Python 3.12](https://www.python.org/downloads/).
+2. Clone and install:
+
+   ```bash
+   git clone https://github.com/camaaj/water-consumption-prediction.git
+   cd water-consumption-prediction/Frontend
+   npm install
+   ```
+
+3. Sign in to git as **camaaj** the first time you push — the account that owns
+   the repository. Pushing as a different GitHub account fails with
+   `403 Permission denied`.
+
+Nothing else transfers: `.env`, `.env.local`, `node_modules/`, `.venv/` and
+`Frontend/out/` are all deliberately git-ignored. Recreate the `.env` files from
+`.env.example` (see *Running the full system locally*); the deployed form needs
+neither.
+
+### The update loop
+
+```bash
+git pull                       # start from the live version
+# ...edit...
+cd Frontend && npm run build    # catch build errors locally, not in Netlify
+git add -A
+git commit -m "describe the change"
+git push
+```
+
+Netlify picks up the push within seconds and redeploys in 2–4 minutes. Watch it
+under **Deploys** in the Netlify dashboard.
+
+**Always run `npm run build` before pushing.** A TypeScript error fails the
+Netlify build, and a failed build leaves the previous version live — so the site
+stays up, but your change silently never appears.
+
+### If a deploy breaks the site
+
+Netlify keeps every previous deploy. In **Deploys**, open the last good one and
+click **Publish deploy** to roll back instantly. Then fix the problem in git at
+your own pace.
+
+### Working on two machines
+
+Always `git pull` before starting. If you edit the same files on both machines
+without pulling, the second push is rejected and you have to merge by hand.
+
+For anything risky, work on a branch:
+
+```bash
+git checkout -b try-something
+git push -u origin try-something
+```
+
+Netlify builds a **Deploy Preview** at its own URL, so you can check the change
+without touching the live site. Merge to `main` when you are happy.
+
+Note that Deploy Previews inherit the project's visibility setting, which is
+currently *Public* for production only — if a preview URL returns 401, that is
+why.
+
 ## Retraining
 
 If the model is retrained, the browser copy must be regenerated and re-verified:
